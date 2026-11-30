@@ -61,7 +61,7 @@ describe('discovery selection', () => {
 })
 
 describe('discovery routes', () => {
-  it.each(['en', 'ja'] as const)('launches scoped questions and resets history when switching products (%s)', async (locale) => {
+  it.each(['en', 'ja'] as const)('launches questions without asking the visitor to select a product (%s)', async (locale) => {
     const products = [
       {_id: 'cms', slug: 'cms', title: 'CMS', description: 'CMS guides', icon: 'monitor', order: 1, language: locale},
       {_id: 'inventory', slug: 'inventory', title: 'Inventory', description: 'Inventory guides', icon: 'box', order: 2, language: locale},
@@ -79,20 +79,19 @@ describe('discovery routes', () => {
     expect(screen.getAllByRole('link', {name: nav('blog')})[0].getAttribute('href')).toBe('https://www.movingwalls.com/blog')
     expect(screen.getByRole('search')).toBeTruthy()
     expect(screen.getByRole('link', {name: /CMS/}).getAttribute('href')).toBe(`/${locale}/products/cms`)
-    await user.selectOptions(screen.getByLabelText(common('hubProduct')), 'cms')
+    expect(screen.queryByRole('combobox', {name: /product|製品/i})).toBeNull()
     await user.click(screen.getByRole('button', {name: common('hubPrompt.setup')}))
     expect(await screen.findByText('Answer')).toBeTruthy()
-    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({product: 'cms', messages: [{role: 'user', content: common('hubPrompt.setup')}]})
-    expect(screen.getByText(feedback('chatProductSelected', {product: 'CMS'}))).toBeTruthy()
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({messages: [{role: 'user', content: common('hubPrompt.setup')}]})
     await user.click(screen.getByRole('button', {name: feedback('chatClose')}))
-    await user.selectOptions(screen.getByLabelText(common('hubProduct')), 'inventory')
     await user.type(screen.getByLabelText(common('hubQuestion')), 'Another question')
     await user.click(screen.getByRole('button', {name: common('hubSend')}))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
-    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({product: 'inventory', messages: [{role: 'user', content: 'Another question'}]})
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({messages: [
+      {role: 'user', content: common('hubPrompt.setup')}, {role: 'assistant', content: 'Answer'}, {role: 'user', content: 'Another question'},
+    ]})
     const dialog = screen.getByRole('dialog', {name: feedback('chatTitle')})
-    expect(within(dialog).queryByText(common('hubPrompt.setup'))).toBeNull()
-    expect(await within(dialog).findByText(feedback('chatProductSelected', {product: 'Inventory'}))).toBeTruthy()
+    expect(within(dialog).getByText(common('hubPrompt.setup'))).toBeTruthy()
   })
 
   it('keeps the existing homepage and navigation when the hub flag is off', async () => {

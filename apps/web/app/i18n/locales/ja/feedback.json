@@ -10,7 +10,6 @@
   "chatDescription": "質問に関連する公開済みガイドの抜粋を表示します。",
   "chatIntro": "質問すると、関連する公開済みガイドを探して回答します。パスワードや機密情報は入力しないでください。",
   "chatInput": "質問する",
-  "chatProductSelected": "製品：{{product}}",
   "chatPlaceholder": "例：広告枠の設定",
   "chatSend": "質問する",
   "chatClose": "ヘルプチャットを閉じる",

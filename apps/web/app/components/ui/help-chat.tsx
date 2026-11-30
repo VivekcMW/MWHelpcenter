@@ -8,18 +8,16 @@ import { MAX_QUERY_LENGTH } from '../../features/search/text'
 import type { ChatMessage, ChatResponse, ChatSearchResult } from '../../routes/resources/chat'
 
 type Exchange = { query: string; answer: string | null; sources: ChatSearchResult[]; sections?: {text: string; sourceSlug: string}[]; notice?: string; rateLimited?: boolean }
-export type ChatProduct = {slug: string; title: string}
-export type ChatHandle = {start: (query: string, product: ChatProduct | null) => void}
+export type ChatHandle = {start: (query: string) => void}
 export const ChatHubContext = createContext<{start: ChatHandle['start']; pending: boolean} | null>(null)
 
-export function HelpChat({locale, handleRef, onPendingChange}: Readonly<{locale: Locale; handleRef?: Ref<ChatHandle>; onPendingChange?: (pending: boolean) => void}>) {
+export function HelpChat({locale, handleRef, onPendingChange, contextual = false}: Readonly<{locale: Locale; handleRef?: Ref<ChatHandle>; onPendingChange?: (pending: boolean) => void; contextual?: boolean}>) {
   const {t} = useTranslation('feedback')
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [exchanges, setExchanges] = useState<Exchange[]>([])
   const [pending, setPending] = useState(false)
   const [conversational, setConversational] = useState(false)
-  const [product, setProduct] = useState<ChatProduct | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const messagesRef = useRef<HTMLDivElement>(null)
@@ -33,17 +31,14 @@ export function HelpChat({locale, handleRef, onPendingChange}: Readonly<{locale:
   }, [open, exchanges, pending])
 
   useImperativeHandle(handleRef, () => ({
-    start: (text, nextProduct) => {
+    start: (text) => {
       if (requestRef.current || !text.trim()) return
-      const changed = product?.slug !== nextProduct?.slug
-      if (changed) setExchanges([])
-      setProduct(nextProduct)
       setOpen(true)
-      void send(text, nextProduct, changed ? [] : exchanges)
+      void send(text, exchanges)
     },
   }))
 
-  async function send(input: string, selectedProduct: ChatProduct | null, previousExchanges: Exchange[]) {
+  async function send(input: string, previousExchanges: Exchange[]) {
     const text = input.trim()
     if (!text || requestRef.current) return
     const controller = new AbortController()
@@ -52,7 +47,7 @@ export function HelpChat({locale, handleRef, onPendingChange}: Readonly<{locale:
     onPendingChange?.(true)
     setQuery('')
     try {
-      const history: ChatMessage[] = previousExchanges.filter((exchange) => exchange.answer !== null).slice(conversational ? -4 : -2).flatMap((exchange) => [
+      const history: ChatMessage[] = previousExchanges.filter((exchange) => exchange.answer !== null).slice(conversational || contextual ? -4 : -2).flatMap((exchange) => [
         {role: 'user', content: exchange.query},
         {role: 'assistant', content: exchange.answer ?? ''},
       ])
@@ -60,7 +55,7 @@ export function HelpChat({locale, handleRef, onPendingChange}: Readonly<{locale:
       const response = await fetch(localePath(locale, 'chat'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({messages, ...(selectedProduct ? {product: selectedProduct.slug} : {})}),
+        body: JSON.stringify({messages}),
         signal: controller.signal,
       })
       if (response.status === 429) {
@@ -85,7 +80,7 @@ export function HelpChat({locale, handleRef, onPendingChange}: Readonly<{locale:
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    void send(query, product, exchanges)
+    void send(query, exchanges)
   }
 
   return <Dialog.Root modal={false} open={open} onOpenChange={setOpen}>
@@ -113,7 +108,6 @@ export function HelpChat({locale, handleRef, onPendingChange}: Readonly<{locale:
         {exchanges.length > 0 && <p className="help-chat-support"><Link to={localePath(locale, 'support')} state={{chatDraft: supportDraft}} onClick={() => setOpen(false)}>{t('chatSupport')}</Link></p>}
         {pending && <p role="status">{t('chatSearching')}</p>}
       </div>
-      {product && <p className="help-chat-product">{t('chatProductSelected', {product: product.title})}</p>}
       <form className="help-chat-form" onSubmit={submit}>
         <label className="sr-only" htmlFor="help-chat-query">{t('chatInput')}</label>
         <input ref={inputRef} id="help-chat-query" value={query} onChange={(event) => setQuery(event.target.value)} maxLength={MAX_QUERY_LENGTH} placeholder={t('chatPlaceholder')} disabled={pending} />

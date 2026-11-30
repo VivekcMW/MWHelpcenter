@@ -9,6 +9,25 @@ const enabled = process.env.HELP_CHAT_LIVE_TEST === 'true'
 describe.skipIf(!enabled)('live conversational HelpChat evaluation', () => {
   afterEach(() => { vi.unstubAllEnvs() })
 
+  it('finds an inventory guide and handles a follow-up in the default answer mode', async () => {
+    vi.stubEnv('CONTENT_MODE', 'demo')
+    vi.stubEnv('HELP_CHAT_ENABLED', 'true')
+    vi.stubEnv('HELP_CHAT_HUB', 'true')
+    vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'false')
+    const url = new URL('https://help.test/en/chat')
+    async function ask(messages: {role: 'user' | 'assistant'; content: string}[]) {
+      const request = new Request(url, {method: 'POST', headers: {origin: url.origin, 'content-type': 'application/json'}, body: JSON.stringify({messages})})
+      const response = await action({url, params: {locale: 'en'}, context: {}, pattern: '/:locale/chat', request})
+      expect(response.status).toBe(200)
+      return response.json()
+    }
+    const question = 'Where can I get the inventory import template?'
+    const first = await ask([{role: 'user', content: question}])
+    expect(first.sources.map((source: {slug: string}) => source.slug)).toContain('import-inventories')
+    const followup = await ask([{role: 'user', content: question}, {role: 'assistant', content: first.answer}, {role: 'user', content: 'What should I check before importing?'}])
+    expect(followup.sources.map((source: {slug: string}) => source.slug)).toContain('import-inventories')
+  }, 50_000)
+
   it.each([
     ['en', 'How should I check inventory identifiers before importing?', 'import-inventories'],
     ['en', 'Where can I get the inventory import template?', 'import-inventories'],
@@ -20,7 +39,7 @@ describe.skipIf(!enabled)('live conversational HelpChat evaluation', () => {
     ['ja', '広告枠のインポート前に識別子をどう確認しますか？', 'import-inventories'],
     ['ja', 'キャンペーン計画ではどの情報を文書にまとめますか？', 'planning-checklist'],
     ['ja', '配信実績を比較する時の確認事項は？', 'campaign-delivery-checks'],
-  ])('answers a demo question in %s with the relevant guide', async (locale, question, expectedSlug) => {
+  ])('answers a demo question in %s: %s', async (locale, question, expectedSlug) => {
     vi.stubEnv('CONTENT_MODE', 'demo')
     vi.stubEnv('HELP_CHAT_ENABLED', 'true')
     vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'true')
@@ -39,7 +58,7 @@ describe.skipIf(!enabled)('live conversational HelpChat evaluation', () => {
     expect(data.ok).toBe(true)
     expect(data.conversational).toBe(true)
     expect(data.answer).toBeTruthy()
-    expect(data.sections?.length).toBeGreaterThan(0)
+    expect(data.sections?.length, JSON.stringify({answer: data.answer, sources: data.sources})).toBeGreaterThan(0)
     expect(data.sources.map((source: {slug: string}) => source.slug)).toContain(expectedSlug)
     for (const section of data.sections) expect(data.sources.some((source: {slug: string}) => source.slug === section.sourceSlug)).toBe(true)
   }, 50_000)

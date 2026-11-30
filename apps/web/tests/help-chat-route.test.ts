@@ -38,6 +38,7 @@ beforeEach(() => {
   vi.stubEnv('ANTHROPIC_API_KEY', 'test-key')
   vi.stubEnv('HELP_CHAT_ENABLED', 'true')
   vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'false')
+  vi.stubEnv('HELP_CHAT_HUB', 'false')
   vi.stubEnv('HELP_CHAT_METRICS', 'false')
 })
 
@@ -47,6 +48,136 @@ afterEach(() => {
 })
 
 describe('help chat assistant endpoint', () => {
+  it.each(['en', 'ja'] as const)('asks for a product only when matching guides are ambiguous, then uses the reply (%s)', async (locale) => {
+    vi.stubEnv('HELP_CHAT_HUB', 'true')
+    const products = [
+      {_id: 'cms', slug: 'cms', title: 'CMS', language: locale},
+      {_id: 'inventory', slug: 'inventory', title: 'Inventory', language: locale},
+    ]
+    const articles = products.map(({slug}) => ({
+      _id: `${slug}-guide`, slug: `${slug}-guide`, title: `${slug} setup`, summary: 'Setup',
+      language: locale, productSlugs: [slug], contentType: 'guide',
+      body: [{_type: 'block', children: [{_type: 'span', text: `Open the ${slug} setup dashboard.`}]}],
+    }))
+    content.getSearchCatalog.mockResolvedValue({products, articles})
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'tool-1', name: 'search_articles', input: {query: 'setup'}}]))
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'tool-2', name: 'search_articles', input: {query: 'setup'}}]))
+      .mockResolvedValueOnce(providerResponse([answer('Open the cms setup dashboard.')]))
+    const first = locale === 'ja' ? 'setupの方法は？' : 'How do I set up?'
+    const response = await action(request(JSON.stringify({messages: [{role: 'user', content: first}]}), {}, locale))
+    const clarification = await response.json()
+    expect(clarification.sources).toEqual([])
+    expect(clarification.answer).toBe(locale === 'ja' ? 'どの製品についてお困りですか？製品名を教えてください。' : 'Which product are you using? Please tell me the product name.')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const reply = locale === 'ja' ? 'CMSを使っています' : 'CMS'
+    const messages = [{role: 'user', content: first}, {role: 'assistant', content: clarification.answer}, {role: 'user', content: reply}]
+    const followup = await action(request(JSON.stringify({messages}), {}, locale))
+    expect((await followup.json()).sources).toEqual([{title: 'cms setup', slug: 'cms-guide', summary: 'Setup'}])
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).messages).toEqual(messages)
+    const result = JSON.parse(String(fetchMock.mock.calls[2][1]?.body)).messages.at(-1).content[0].content
+    expect(result).toContain('cms setup')
+    expect(result).not.toContain('inventory setup')
+  })
+
+  it('uses the last named product for follow-ups and discards old context on an explicit switch', async () => {
+    vi.stubEnv('HELP_CHAT_HUB', 'true')
+    const products = [
+      {_id: 'cms', slug: 'cms', title: 'CMS', language: 'en'},
+      {_id: 'inventory', slug: 'inventory', title: 'Inventory', language: 'en'},
+    ]
+    content.getSearchCatalog.mockResolvedValue({products, articles: products.map(({slug}) => ({
+      _id: slug, slug, title: `${slug} setup`, summary: 'Setup', language: 'en',
+      productSlugs: [slug], contentType: 'guide', body: [],
+    }))})
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'one', name: 'search_articles', input: {query: 'setup'}}]))
+      .mockResolvedValueOnce(providerResponse([answer('', [])]))
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'two', name: 'search_articles', input: {query: 'setup'}}]))
+      .mockResolvedValueOnce(providerResponse([answer('', [])]))
+    const previous = [{role: 'user', content: 'Help with CMS setup'}, {role: 'assistant', content: 'CMS response'}]
+    await action(request(JSON.stringify({messages: [...previous, {role: 'user', content: 'How do I set it up?'}]})))
+    let result = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).messages.at(-1).content[0].content
+    expect(result).toContain('cms setup')
+    expect(result).not.toContain('inventory setup')
+    await action(request(JSON.stringify({messages: [...previous, {role: 'user', content: 'Help with Inventory setup'}]})))
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body)).messages).toEqual([{role: 'user', content: 'Help with Inventory setup'}])
+    result = JSON.parse(String(fetchMock.mock.calls[3][1]?.body)).messages.at(-1).content[0].content
+    expect(result).toContain('inventory setup')
+    expect(result).not.toContain('cms setup')
+  })
+
+  it('searches without a product when the user starts a new topic', async () => {
+    vi.stubEnv('HELP_CHAT_HUB', 'true')
+    content.getSearchCatalog.mockResolvedValue({
+      products: [{_id: 'cms', slug: 'cms', title: 'CMS', language: 'en'}, {_id: 'inventory', slug: 'inventory', title: 'Inventory', language: 'en'}],
+      articles: [{_id: 'inventory', slug: 'inventory', title: 'Inventory import', summary: 'Import', language: 'en', productSlugs: ['inventory'], contentType: 'guide', body: []}],
+    })
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'one', name: 'search_articles', input: {query: 'import'}}]))
+      .mockResolvedValueOnce(providerResponse([answer('', [])]))
+    const messages = [{role: 'user', content: 'CMS setup'}, {role: 'assistant', content: 'CMS answer'}, {role: 'user', content: 'New question: how do I import?'}]
+    const response = await action(request(JSON.stringify({messages})))
+    expect(await response.json()).toMatchObject({sources: [{slug: 'inventory'}]})
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).messages).toEqual([messages[2]])
+  })
+
+  it('asks for a product after an unscoped search finds no guidance', async () => {
+    vi.stubEnv('HELP_CHAT_HUB', 'true')
+    content.getSearchCatalog.mockResolvedValue({
+      products: [{_id: 'cms', slug: 'cms', title: 'CMS', language: 'en'}],
+      articles: [{_id: 'guide', slug: 'guide', title: 'CMS setup', summary: 'Setup', language: 'en', productSlugs: ['cms'], contentType: 'guide', body: []}],
+    })
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'one', name: 'search_articles', input: {query: 'unmatched'}}]))
+      .mockResolvedValueOnce(providerResponse([answer('', [])]))
+    const response = await action(request(JSON.stringify({messages: [{role: 'user', content: 'How can I fix this?'}]})))
+    expect(await response.json()).toMatchObject({answer: 'Which product are you using? Please tell me the product name.', sources: []})
+  })
+
+  it('keeps the unresolved question but drops older product context after clarification', async () => {
+    vi.stubEnv('HELP_CHAT_HUB', 'true')
+    content.getSearchCatalog.mockResolvedValue({
+      products: [{_id: 'cms', slug: 'cms', title: 'CMS', language: 'en'}, {_id: 'inventory', slug: 'inventory', title: 'Inventory', language: 'en'}],
+      articles: [{_id: 'guide', slug: 'guide', title: 'Inventory setup', summary: 'Setup', language: 'en', productSlugs: ['inventory'], contentType: 'guide', body: []}],
+    })
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'one', name: 'search_articles', input: {query: 'setup'}}]))
+      .mockResolvedValueOnce(providerResponse([answer('', [])]))
+    const messages = [
+      {role: 'user', content: 'CMS setup'}, {role: 'assistant', content: 'CMS answer'},
+      {role: 'user', content: 'How do I set it up?'}, {role: 'assistant', content: 'Which product are you using? Please tell me the product name.'},
+      {role: 'user', content: 'Inventory'},
+    ]
+    await action(request(JSON.stringify({messages})))
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).messages).toEqual(messages.slice(-3))
+  })
+
+  it('preserves related guides when the model cannot produce a verified answer', async () => {
+    vi.stubEnv('HELP_CHAT_HUB', 'true')
+    content.getSearchCatalog.mockResolvedValue({
+      products: [{_id: 'cms', slug: 'cms', title: 'CMS', language: 'en'}],
+      articles: [{_id: 'cms-guide', slug: 'cms-guide', title: 'CMS installation', summary: 'Installation', language: 'en', productSlugs: ['cms'], contentType: 'guide', body: []}],
+    })
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'one', name: 'search_articles', input: {query: 'cms installation'}}]))
+      .mockResolvedValueOnce(providerResponse([answer('', [])]))
+    const response = await action(request(JSON.stringify({messages: [{role: 'user', content: 'CMS installation'}]})))
+    expect(await response.json()).toMatchObject({ok: true, sources: [{slug: 'cms-guide'}]})
+  })
+
+  it('asks which product when several are explicitly named', async () => {
+    vi.stubEnv('HELP_CHAT_HUB', 'true')
+    content.getSearchCatalog.mockResolvedValue({
+      products: [{_id: 'cms', slug: 'cms', title: 'CMS', language: 'en'}, {_id: 'inventory', slug: 'inventory', title: 'Inventory', language: 'en'}],
+      articles: [{_id: 'a', language: 'en'}],
+    })
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+    const response = await action(request(JSON.stringify({messages: [{role: 'user', content: 'CMS or Inventory?'}]})))
+    expect(await response.json()).toMatchObject({answer: 'Which product are you using? Please tell me the product name.', sources: []})
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it.each(['en', 'ja'] as const)('scopes normal and fallback searches to the selected published product (%s)', async (locale) => {
     vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'true')
     content.getSearchCatalog.mockResolvedValue({

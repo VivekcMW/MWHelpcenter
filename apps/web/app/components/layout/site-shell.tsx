@@ -6,7 +6,7 @@ import type { loader } from '../../root'
 import { localePath, defaultLocale } from '../../i18n/config'
 import { SiteHeader } from './site-header'
 import { NavigationFeedback } from '../ui/loading-feedback'
-import { ChatHubContext, HelpChat, type ChatHandle, type ChatProduct } from '../ui/help-chat'
+import { ChatHubContext, HelpChat, type ChatHandle } from '../ui/help-chat'
 
 export function SiteShell({ children }: { readonly children: ReactNode }) {
   const { t } = useTranslation()
@@ -20,8 +20,8 @@ export function SiteShell({ children }: { readonly children: ReactNode }) {
   const settings = data?.siteSettings
   const chatRef = useRef<ChatHandle>(null)
   const [chatPending, setChatPending] = useState(false)
-  const startChat = useCallback((query: string, product: ChatProduct | null) => {
-    chatRef.current?.start(query, product)
+  const startChat = useCallback((query: string) => {
+    chatRef.current?.start(query)
   }, [])
   return <>
     <a className="skip-link" href="#main">{nav('skip')}</a>
@@ -37,7 +37,7 @@ export function SiteShell({ children }: { readonly children: ReactNode }) {
       <div className="route-content" key={pathname}>{children}</div>
     </main>
     <footer className="site-footer"><div><img className="brand-logo" src="/mw-logo.svg" width={100} height={47} alt="Moving Walls" /><span>{settings?.footerText || t('footer')}</span></div><span>{settings?.footerNote || t('footerNote')}</span><Link to={localePath(locale, 'support')}>{settings?.supportLinkLabel || nav('support')} <ArrowUpRight size={16} aria-hidden="true" /></Link></footer>
-    <HelpChat key={locale} locale={locale} handleRef={chatRef} onPendingChange={setChatPending} />
+    <HelpChat key={locale} locale={locale} handleRef={chatRef} onPendingChange={setChatPending} contextual={data?.chatHub} />
     </ChatHubContext.Provider>
   </>
 }

@@ -41,12 +41,10 @@ export default function Home() {
   const chatHub = useRouteLoaderData<typeof rootLoader>('root')?.chatHub === true
   const chat = useContext(ChatHubContext)
   const [query, setQuery] = useState('')
-  const [productSlug, setProductSlug] = useState('')
   const { t } = useTranslation()
   function startChat(text: string) {
     if (!chat || chat.pending || !text.trim()) return
-    const product = products.find((item) => item.slug === productSlug)
-    chat.start(text, product ? {slug: product.slug, title: product.title} : null)
+    chat.start(text)
     setQuery('')
   }
   function submitChat(event: FormEvent<HTMLFormElement>) {
@@ -77,11 +75,6 @@ export default function Home() {
     <section className="hero"><div className="hero-orbit" aria-hidden="true" /><div className="hero-content"><p className="eyebrow"><BookOpen size={16} aria-hidden="true" />{homePage?.eyebrow || t('eyebrow')}</p><h1>{chatHub ? t('hubTitle') : homePage?.heroTitle || t('heroTitle')}</h1><p className="hero-description">{chatHub ? t('hubDescription') : homePage?.heroDescription || t('heroDescription')}</p>
       {chatHub && <div className="chat-hub js-only">
         <form className="chat-hub-form" onSubmit={submitChat}>
-          <label htmlFor="hub-product">{t('hubProduct')}</label>
-          <select id="hub-product" value={productSlug} onChange={(event) => setProductSlug(event.target.value)} disabled={chat?.pending}>
-            <option value="">{t('hubAllProducts')}</option>
-            {products.map((product) => <option key={product._id} value={product.slug}>{product.title}</option>)}
-          </select>
           <label htmlFor="hub-query">{t('hubQuestion')}</label>
           <div className="chat-hub-input"><input id="hub-query" value={query} onChange={(event) => setQuery(event.target.value)} maxLength={MAX_QUERY_LENGTH} placeholder={t('hubPlaceholder')} disabled={chat?.pending} /><button className="button" type="submit" disabled={!chat || chat.pending || !query.trim()}>{t('hubSend')} <ArrowRight size={18} aria-hidden="true" /></button></div>
         </form>

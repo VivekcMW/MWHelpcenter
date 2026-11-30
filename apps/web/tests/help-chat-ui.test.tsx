@@ -15,6 +15,23 @@ import SupportPage from '../app/routes/support'
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe.each(['en', 'ja'] as const)('help chat (%s)', (locale) => {
+  it('keeps four exchanges in the chat-led hub even when conversational answers are off', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ok: true, answer: 'Continue.', sources: []})))
+    const t = createI18n(locale).getFixedT(locale, 'feedback')
+    const user = userEvent.setup()
+    render(<I18nextProvider i18n={createI18n(locale)}><MemoryRouter><HelpChat locale={locale} contextual /></MemoryRouter></I18nextProvider>)
+    await user.click(screen.getByRole('button', {name: t('chatOpen')}))
+    const input = screen.getByRole('textbox', {name: t('chatInput')})
+    for (let index = 0; index < 5; index++) {
+      await user.type(input, `question ${index}`)
+      await user.click(screen.getByRole('button', {name: t('chatSend')}))
+      await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false))
+    }
+    const messages = JSON.parse(String(fetchMock.mock.calls[4][1]?.body)).messages
+    expect(messages).toHaveLength(9)
+    expect(messages[0]).toEqual({role: 'user', content: 'question 0'})
+  })
+
   it('sends up to four previous exchanges after conversational mode is enabled', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       new Response(JSON.stringify({ok: true, conversational: true, answer: 'Please continue.', sources: []}), {status: 200}),

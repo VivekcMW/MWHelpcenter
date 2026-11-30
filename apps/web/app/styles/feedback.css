@@ -47,7 +47,7 @@
   position: fixed;
   z-index: 90;
   right: max(var(--mw-space-4), env(safe-area-inset-right));
-  bottom: max(var(--mw-space-4), env(safe-area-inset-bottom));
+  bottom: max(80px, calc(env(safe-area-inset-bottom) + 72px));
   align-items: center;
   gap: var(--mw-space-2);
   min-height: 48px;
@@ -65,11 +65,11 @@
   position: fixed;
   z-index: 101;
   right: max(var(--mw-space-4), env(safe-area-inset-right));
-  bottom: max(76px, calc(env(safe-area-inset-bottom) + 60px));
+  bottom: max(140px, calc(env(safe-area-inset-bottom) + 132px));
   display: flex;
   flex-direction: column;
   width: min(390px, calc(100vw - 32px));
-  height: min(560px, calc(100dvh - 100px));
+  height: min(560px, calc(100dvh - 164px));
   border: 1px solid var(--mw-border);
   border-radius: var(--mw-radius);
   background: var(--mw-surface);
@@ -92,7 +92,6 @@
 .help-chat-answer li p { color: var(--mw-text-muted); }
 .help-chat-answer > p { white-space: pre-wrap; }
 .help-chat-support { margin: var(--mw-space-4) 0 0; }
-.help-chat-product { margin: 0; padding: var(--mw-space-2) var(--mw-space-4); color: var(--mw-text-muted); font-size: var(--mw-text-xs); }
 .support-draft { display: grid; gap: var(--mw-space-2); margin-block: var(--mw-space-4); }
 .support-draft p { margin: 0; color: var(--mw-text-muted); }
 .support-draft textarea { min-height: 12rem; width: 100%; padding: var(--mw-space-3); border: 1px solid var(--mw-border-control); border-radius: var(--mw-radius); font: inherit; }

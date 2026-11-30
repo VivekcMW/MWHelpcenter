@@ -4,8 +4,10 @@ import { getSearchCatalog } from '../../lib/content.server'
 import { searchArticles } from '../../features/search/rank'
 import { getEnv } from '../../lib/env.server'
 import { reserveHelpChatRequest } from '../../lib/help-chat-quota.server'
-import { MAX_QUERY_LENGTH, matchRanges, queryTerms, visibleBodyText } from '../../features/search/text'
+import { MAX_QUERY_LENGTH, matchRanges, normalize, queryTerms, visibleBodyText } from '../../features/search/text'
 import { z } from 'zod'
+import type { Product } from '@mw/content'
+import type { Locale } from '../../i18n/config'
 
 export type ChatSearchResult = { title: string; slug: string; summary: string }
 export type ChatMessage = { role: 'user' | 'assistant'; content: string }
@@ -65,6 +67,58 @@ function unverifiedAnswer(locale: 'en' | 'ja') {
   return locale === 'ja'
     ? 'ガイドから回答を確認できませんでした。近い内容のガイドを確認するか、詳しい状況を教えてください。'
     : 'I could not verify an answer in the guides. You can review these related guides or share more details.'
+}
+
+function productQuestion(locale: Locale) {
+  return locale === 'ja'
+    ? 'どの製品についてお困りですか？製品名を教えてください。'
+    : 'Which product are you using? Please tell me the product name.'
+}
+
+function mentionedProducts(text: string, products: Product[], locale: Locale) {
+  const value = normalize(text, locale)
+  const hits: Array<{slug: string; start: number; end: number}> = []
+  for (const product of products) {
+    for (const name of new Set([product.title, product.slug, product.slug.replace(/-/g, ' ')])) {
+      const folded = normalize(name, locale).trim()
+      if (folded.length < 3) continue
+      const escaped = folded.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const ascii = /^[a-z0-9\s-]+$/.test(folded)
+      const pattern = new RegExp(ascii ? `(?<![a-z0-9])${escaped}(?![a-z0-9])` : escaped, 'gu')
+      for (const match of value.matchAll(pattern)) hits.push({slug: product.slug, start: match.index, end: match.index + match[0].length})
+    }
+  }
+  return [...new Set(hits.filter((hit) => !hits.some((other) =>
+    other.slug !== hit.slug && other.start <= hit.start && other.end >= hit.end && (other.start < hit.start || other.end > hit.end),
+  )).map((hit) => hit.slug))]
+}
+
+function inferProduct(messages: ChatMessage[], products: Product[], locale: Locale) {
+  const last = messages.at(-1)!
+  const current = mentionedProducts(last.content, products, locale)
+  if (current.length > 1) return {ambiguous: true, product: '', messages}
+  if (/\b(?:(?:another|different) product|new (?:question|topic))\b|別の(?:製品|質問|話題)/iu.test(last.content)) {
+    return {ambiguous: false, product: current[0] ?? '', messages: [last]}
+  }
+  let previous = ''
+  for (let index = messages.length - 2; index >= 0; index--) {
+    const message = messages[index]
+    if (message.role === 'assistant' && message.content === productQuestion(locale)) break
+    if (message.role !== 'user') continue
+    const mentions = mentionedProducts(message.content, products, locale)
+    if (mentions.length !== 1) {
+      if (mentions.length > 1) break
+      continue
+    }
+    previous = mentions[0]
+    break
+  }
+  const product = current[0] ?? previous
+  if (current.length === 1 && messages.at(-2)?.content === productQuestion(locale)) {
+    return {ambiguous: false, product, messages: messages.slice(-3)}
+  }
+  const switched = current.length === 1 && previous && current[0] !== previous && messages.at(-2)?.content !== productQuestion(locale)
+  return {ambiguous: false, product, messages: switched ? [last] : messages}
 }
 
 function respond(result: ChatResponse, status: number) {
@@ -226,9 +280,10 @@ export async function action({request, params}: ActionFunctionArgs) {
   if (product !== undefined && (typeof product !== 'string' || !product.trim() || product.length > 100)) return respond({ok: false, error: 'invalid'}, 400)
   const env = getEnv()
   const conversational = env.HELP_CHAT_CONVERSATIONAL === 'true'
+  const hub = env.HELP_CHAT_HUB === 'true'
   const validatedMessages = validMessages(payload.messages, MAX_MESSAGES)
   if (!validatedMessages) return respond({ok: false, error: 'invalid'}, 400)
-  const messages = conversational ? validatedMessages : validatedMessages.slice(-5)
+  const messages = conversational || hub ? validatedMessages : validatedMessages.slice(-5)
 
   if (env.HELP_CHAT_ENABLED !== 'true') return respond({ok: false, error: 'unavailable'}, 503)
   if (!env.ANTHROPIC_API_KEY.trim()) {
@@ -245,28 +300,35 @@ export async function action({request, params}: ActionFunctionArgs) {
       return respond({ok: false, error: 'rate_limited'}, 429)
     }
     phase = 'catalog'
-    const catalog = product ? await getSearchCatalog(locale) : null
+    const catalog = product || hub ? await getSearchCatalog(locale) : null
     if (product && !catalog?.products.some((item) => item.slug === product && item.language === locale && !/^(drafts|versions)\./.test(item._id))) {
       return respond({ok: false, error: 'invalid'}, 400)
     }
     const lastMessage = messages.at(-1)?.content ?? ''
-    if (conversational && /^(?:hi|hello|hey|good morning|thanks|thank you|こんにちは|こんばんは|おはようございます|ありがとう|ありがとうございます)[!！.。 ]*$/iu.test(lastMessage)) {
+    if ((conversational || hub) && /^(?:hi|hello|hey|good morning|thanks|thank you|こんにちは|こんばんは|おはようございます|ありがとう|ありがとうございます)[!！.。 ]*$/iu.test(lastMessage)) {
       metrics.outcome = 'greeting'
       const thanks = /^(?:thanks|thank you|ありがとう|ありがとうございます)[!！.。 ]*$/iu.test(lastMessage)
-      return respond({ok: true, conversational: true, answer: locale === 'ja'
+      return respond({ok: true, ...(conversational ? {conversational: true as const} : {}), answer: locale === 'ja'
         ? thanks ? 'どういたしまして。他にもお手伝いできることはありますか？' : 'こんにちは。Moving Wallsの製品について、どのようなお手伝いが必要ですか？'
         : thanks ? "You're welcome! Is there anything else I can help with?" : 'Hello! What can I help you with in Moving Walls?', sources: []}, 200)
     }
     phase = 'catalog'
-    const {articles} = catalog ?? await getSearchCatalog(locale)
-    if (conversational && !articles.some((article) => article.language === locale && !/^(drafts|versions)\./.test(article._id))) {
+    const {articles, products} = catalog ?? await getSearchCatalog(locale)
+    if ((conversational || hub) && !articles.some((article) => article.language === locale && !/^(drafts|versions)\./.test(article._id))) {
       metrics.outcome = 'no_localized_guides'
-      return respond({ok: true, conversational: true, answer: locale === 'ja'
+      return respond({ok: true, ...(conversational ? {conversational: true as const} : {}), answer: locale === 'ja'
         ? 'この言語で公開されたガイドがまだありません。サポートにお問い合わせください。'
         : 'There are no published guides in this language yet. Please contact support.', sources: []}, 200)
     }
+    const publishedProducts = hub ? products.filter((item) => item.language === locale && !/^(drafts|versions)\./.test(item._id)) : []
+    const inferred = hub && !product ? inferProduct(messages, publishedProducts, locale) : null
+    if (inferred?.ambiguous) {
+      metrics.outcome = 'product_clarification'
+      return respond({ok: true, ...(conversational ? {conversational: true as const} : {}), answer: productQuestion(locale), sources: []}, 200)
+    }
+    const searchProduct = product ?? inferred?.product ?? ''
     phase = 'provider'
-    const conversation: ProviderMessage[] = messages.map(({role, content}) => ({role, content}))
+    const conversation: ProviderMessage[] = (inferred?.messages ?? messages).map(({role, content}) => ({role, content}))
     const sources = new Map<string, ChatSearchResult>()
     const excerpts = new Map<string, string[]>()
     const sourceIds = new Map<string, string>()
@@ -294,7 +356,7 @@ export async function action({request, params}: ActionFunctionArgs) {
           if (!result.success) throw new Error('provider_invalid_answer_schema')
           if (result.data.kind === 'clarify') {
             metrics.outcome = 'clarify'
-            return respond({ok: true, conversational: true, answer: result.data.question, sources: [...sources.values()]}, 200)
+            return respond({ok: true, conversational: true, answer: hub && !searchProduct && !sources.size ? productQuestion(locale) : result.data.question, sources: [...sources.values()]}, 200)
           }
           const sections = result.data.sections
           if (sections.some(({source, quote}) => !excerpts.get(source)?.some((excerpt) => excerpt.includes(quote)))) throw new Error('provider_unsupported_quote')
@@ -330,27 +392,37 @@ export async function action({request, params}: ActionFunctionArgs) {
         metrics.outcome = result.data.kind
         metrics.citedSources = cited.length
         const answer = result.data.kind === 'clarify'
-          ? locale === 'ja' ? '関連するガイドを確認できませんでした。詳しい状況を教えていただくか、サポートにお問い合わせください。' : 'I could not find enough guidance. Could you share more details or contact support?'
+          ? hub && !searchProduct && !sources.size ? productQuestion(locale) : locale === 'ja' ? '関連するガイドを確認できませんでした。詳しい状況を教えていただくか、サポートにお問い合わせください。' : 'I could not find enough guidance. Could you share more details or contact support?'
           : result.data.quotes.map(({text}) => text).join('\n\n')
-        return respond({ok: true, answer, sources: cited.filter((source): source is ChatSearchResult => source !== undefined)}, 200)
+        const displayedSources = hub && result.data.kind === 'clarify' ? [...sources.values()] : cited.filter((source): source is ChatSearchResult => source !== undefined)
+        return respond({ok: true, answer, sources: displayedSources}, 200)
       }
 
       if (round === MAX_TOOL_ROUNDS || toolCalls.length > 3) throw new Error('Anthropic tool-call limit reached')
       conversation.push({role: 'assistant', content: blocks})
+      let ambiguousProducts = false
       const toolResults: ProviderBlock[] = toolCalls.flatMap((tool) => {
         if (!tool.id || tool.name !== SEARCH_TOOL.name) return []
         const query = toolQuery(tool.input)
         if (!query) return [{type: 'tool_result', tool_use_id: tool.id, content: 'Invalid search query.', is_error: true}]
-        let matches = searchArticles(articles, query, product ?? '', locale)
-        if (conversational && !matches.length) {
+        let matches = searchArticles(articles, query, searchProduct, locale)
+        if ((conversational || hub) && !matches.length) {
           const terms = queryTerms(query, locale).slice(0, 8)
           if (terms.length > 1) {
-            matches = searchArticles(articles, terms.slice(0, -1).join(' '), product ?? '', locale)
+            matches = searchArticles(articles, terms.slice(0, -1).join(' '), searchProduct, locale)
             for (const term of [...terms].reverse()) {
               if (matches.length) break
-              matches = searchArticles(articles, term, product ?? '', locale)
+              matches = searchArticles(articles, term, searchProduct, locale)
             }
           }
+        }
+        if (hub && !searchProduct) {
+          const known = new Set(publishedProducts.map((item) => item.slug))
+          const singleProductMatches = matches.slice(0, 5).flatMap((item) => {
+            const slugs = item.productSlugs.filter((slug) => known.has(slug))
+            return slugs.length === 1 ? slugs : []
+          })
+          if (new Set(singleProductMatches).size > 1) ambiguousProducts = true
         }
         const results = matches.slice(0, conversational ? 5 : 3).map(({_id, title, slug, summary, highlightTerms}) => {
           const article = articles.find((item) => item._id === _id)
@@ -368,6 +440,10 @@ export async function action({request, params}: ActionFunctionArgs) {
         return [{type: 'tool_result', tool_use_id: tool.id, content: JSON.stringify(results)}]
       })
       if (toolResults.length !== toolCalls.length) throw new Error('Unexpected Anthropic tool call')
+      if (ambiguousProducts) {
+        metrics.outcome = 'product_clarification'
+        return respond({ok: true, ...(conversational ? {conversational: true as const} : {}), answer: productQuestion(locale), sources: []}, 200)
+      }
       conversation.push({role: 'user', content: toolResults})
     }
     throw new Error('Anthropic tool-call limit reached')

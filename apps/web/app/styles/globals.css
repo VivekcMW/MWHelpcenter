@@ -52,8 +52,7 @@ main { min-height: 65vh; }
 html.js-enabled .chat-hub { display: flex; flex-direction: column; gap: var(--mw-space-3); max-width: 700px; margin: 0 auto; text-align: start; }
 .chat-hub-form { display: grid; gap: var(--mw-space-2); }
 .chat-hub-form label { font-weight: var(--mw-weight-semibold); font-size: var(--mw-text-sm); }
-.chat-hub-form select, .chat-hub-input { min-width: 0; border: 1px solid var(--mw-border-control); border-radius: var(--radius); background: var(--mw-surface); }
-.chat-hub-form select { min-height: var(--mw-control-height); padding: var(--mw-space-3); color: var(--ink); }
+.chat-hub-input { min-width: 0; border: 1px solid var(--mw-border-control); border-radius: var(--radius); background: var(--mw-surface); }
 .chat-hub-input { display: flex; padding: var(--mw-space-2); gap: var(--mw-space-2); }
 .chat-hub-input input { min-width: 0; flex: 1; border: 0; padding: var(--mw-space-3); background: transparent; color: var(--ink); font-size: 16px; }
 .chat-hub-input:focus-within { border-color: var(--mw-focus); }
