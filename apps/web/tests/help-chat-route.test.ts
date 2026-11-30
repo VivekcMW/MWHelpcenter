@@ -19,6 +19,10 @@ function providerResponse(content: unknown[]) {
   return new Response(JSON.stringify({content}), {status: 200})
 }
 
+function verdict(supported: boolean) {
+  return {type: 'tool_use', id: 'verdict-1', name: 'submit_verdict', input: {supported}}
+}
+
 function answer(text: string, sources: string[] = ['s1']) {
   return {type: 'text', text: JSON.stringify({kind: sources.length ? 'answer' : 'clarify', quotes: sources.map((source) => ({source, text}))})}
 }
@@ -33,6 +37,7 @@ beforeEach(() => {
   ]})
   vi.stubEnv('ANTHROPIC_API_KEY', 'test-key')
   vi.stubEnv('HELP_CHAT_ENABLED', 'true')
+  vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'false')
   vi.stubEnv('HELP_CHAT_METRICS', 'false')
 })
 
@@ -42,6 +47,176 @@ afterEach(() => {
 })
 
 describe('help chat assistant endpoint', () => {
+  it.each(['en', 'ja'] as const)('scopes normal and fallback searches to the selected published product (%s)', async (locale) => {
+    vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'true')
+    content.getSearchCatalog.mockResolvedValue({
+      products: [
+        {_id: 'inventory', slug: 'inventory', language: locale},
+        {_id: 'cms', slug: 'cms', language: locale},
+      ],
+      articles: [
+        {_id: 'inventory-guide', slug: 'inventory-guide', title: 'Inventory setup', summary: 'Setup', language: locale, productSlugs: ['inventory'], contentType: 'guide', body: []},
+        {_id: 'cms-guide', slug: 'cms-guide', title: 'CMS setup', summary: 'Setup', language: locale, productSlugs: ['cms'], contentType: 'guide', body: []},
+      ],
+    })
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'tool-1', name: 'search_articles', input: {query: 'setup unmatched'}}]))
+      .mockResolvedValueOnce(providerResponse([{type: 'text', text: JSON.stringify({kind: 'clarify', question: 'What do you need help with?'})}]))
+    const response = await action(request(JSON.stringify({product: 'cms', messages: [{role: 'user', content: 'setup'}]}), {}, locale))
+    expect(response.status).toBe(200)
+    const toolResult = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).messages.at(-1).content[0].content
+    expect(toolResult).toContain('CMS setup')
+    expect(toolResult).not.toContain('Inventory setup')
+    expect((await response.json()).sources).toEqual([{title: 'CMS setup', slug: 'cms-guide', summary: 'Setup'}])
+  })
+
+  it('rejects invalid, unknown, and unpublished product selections', async () => {
+    content.getSearchCatalog.mockResolvedValue({products: [
+      {_id: 'drafts.secret', slug: 'secret', language: 'en'},
+      {_id: 'other-language', slug: 'other-language', language: 'ja'},
+    ], articles: []})
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+    for (const product of [null, '', 123, 'missing', 'secret', 'other-language', 'x'.repeat(101)]) {
+      const response = await action(request(JSON.stringify({product, messages: [{role: 'user', content: 'hello'}]})))
+      expect(response.status).toBe(400)
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('returns cited conversational sections after evidence verification and handles a follow-up', async () => {
+    vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'true')
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'tool-1', name: 'search_articles', input: {query: 'setup inventory unmatched'}}]))
+      .mockResolvedValueOnce(providerResponse([{type: 'text', text: JSON.stringify({kind: 'answer', sections: [
+        {text: 'Open your dashboard to configure inventory settings.', source: 's1', quote: 'Configure inventory settings in the dashboard.'},
+      ]})}]))
+      .mockResolvedValueOnce(providerResponse([verdict(true)]))
+    const messages = [
+      {role: 'user', content: 'How do I get started?'}, {role: 'assistant', content: 'Which product?'},
+      {role: 'user', content: 'Inventory'}, {role: 'assistant', content: 'What would you like to do?'},
+      {role: 'user', content: 'Configure it'}, {role: 'assistant', content: 'Which settings?'},
+      {role: 'user', content: 'The basics'}, {role: 'assistant', content: 'Are you using the dashboard?'},
+      {role: 'user', content: 'Yes, how?'},
+    ]
+    const response = await action(request(JSON.stringify({messages})))
+    expect(await response.json()).toMatchObject({
+      ok: true, conversational: true,
+      sections: [{text: 'Open your dashboard to configure inventory settings.', sourceSlug: 'inventory-guide'}],
+      sources: [{slug: 'inventory-guide'}],
+    })
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).messages).toEqual(messages)
+    const searchResponse = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).messages.at(-1).content[0].content
+    expect(searchResponse).toContain('Configure inventory settings in the dashboard.')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('shows original excerpts rather than a rejected paraphrase', async () => {
+    vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'true')
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'tool-1', name: 'search_articles', input: {query: 'inventory'}}]))
+      .mockResolvedValueOnce(providerResponse([{type: 'text', text: JSON.stringify({kind: 'answer', sections: [
+        {text: 'Delete your inventory first.', source: 's1', quote: 'Configure inventory settings in the dashboard.'},
+      ]})}]))
+      .mockResolvedValueOnce(providerResponse([verdict(false)]))
+    const response = await action(request(JSON.stringify({messages: [{role: 'user', content: 'inventory'}]})))
+    const data = await response.json()
+    expect(data.notice).toContain('could not verify')
+    expect(data.sections[0].text).toBe('Configure inventory settings in the dashboard.')
+    expect(JSON.stringify(data)).not.toContain('Delete your inventory')
+  })
+
+  it('rejects invented evidence before attempting verification', async () => {
+    vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'true')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'tool-1', name: 'search_articles', input: {query: 'inventory'}}]))
+      .mockResolvedValueOnce(providerResponse([{type: 'text', text: JSON.stringify({kind: 'answer', sections: [
+        {text: 'Delete your inventory.', source: 's1', quote: 'Delete your inventory.'},
+      ]})}]))
+    const response = await action(request(JSON.stringify({messages: [{role: 'user', content: 'inventory'}]})))
+    expect(response.status).toBe(503)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('returns a specific clarification and preserves related guides', async () => {
+    vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'true')
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'tool-1', name: 'search_articles', input: {query: 'inventory'}}]))
+      .mockResolvedValueOnce(providerResponse([{type: 'text', text: JSON.stringify({kind: 'clarify', question: 'Which inventory setting do you need help with?'})}]))
+    const response = await action(request(JSON.stringify({messages: [{role: 'user', content: 'inventory'}]})))
+    expect(await response.json()).toMatchObject({answer: 'Which inventory setting do you need help with?', sources: [{slug: 'inventory-guide'}], conversational: true})
+  })
+
+  it('reports absent localized guides without calling the provider', async () => {
+    vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'true')
+    content.getSearchCatalog.mockResolvedValue({articles: []})
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+    const response = await action(request(JSON.stringify({messages: [{role: 'user', content: '設定'}]}), {}, 'ja'))
+    expect(await response.json()).toMatchObject({answer: 'この言語で公開されたガイドがまだありません。サポートにお問い合わせください。', sources: []})
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['en', 'Hello!', 'Hello! What can I help you with in Moving Walls?'],
+    ['ja', 'こんにちは', 'こんにちは。Moving Wallsの製品について、どのようなお手伝いが必要ですか？'],
+  ])('handles a greeting in %s without provider or catalog calls', async (locale, greeting, expected) => {
+    vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'true')
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+    const response = await action(request(JSON.stringify({messages: [{role: 'user', content: greeting}]}), {}, locale))
+    expect(await response.json()).toMatchObject({answer: expected, conversational: true, sources: []})
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(content.getSearchCatalog).not.toHaveBeenCalled()
+    expect(quota.reserveHelpChatRequest).toHaveBeenCalledOnce()
+  })
+
+  it('rejects a clarification asking for a secret', async () => {
+    vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'true')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'tool-1', name: 'search_articles', input: {query: 'inventory'}}]))
+      .mockResolvedValueOnce(providerResponse([{type: 'text', text: JSON.stringify({kind: 'clarify', question: 'What is your password?'})}]))
+    const response = await action(request(JSON.stringify({messages: [{role: 'user', content: 'inventory'}]})))
+    expect(response.status).toBe(503)
+  })
+
+  it('does not return a paraphrase when verification is unavailable', async () => {
+    vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'true')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'tool-1', name: 'search_articles', input: {query: 'inventory'}}]))
+      .mockResolvedValueOnce(providerResponse([{type: 'text', text: JSON.stringify({kind: 'answer', sections: [
+        {text: 'Open your dashboard.', source: 's1', quote: 'Configure inventory settings in the dashboard.'},
+      ]})}]))
+      .mockRejectedValueOnce(new Error('offline'))
+    const response = await action(request(JSON.stringify({messages: [{role: 'user', content: 'inventory'}]})))
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({ok: false, error: 'unavailable'})
+  })
+
+  it('rejects a verifier response that does not contain a valid verdict tool call', async () => {
+    vi.stubEnv('HELP_CHAT_CONVERSATIONAL', 'true')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'tool-1', name: 'search_articles', input: {query: 'inventory'}}]))
+      .mockResolvedValueOnce(providerResponse([{type: 'text', text: JSON.stringify({kind: 'answer', sections: [
+        {text: 'Open your dashboard.', source: 's1', quote: 'Configure inventory settings in the dashboard.'},
+      ]})}]))
+      .mockResolvedValueOnce(providerResponse([{type: 'text', text: '{"supported":true}'}]))
+    const response = await action(request(JSON.stringify({messages: [{role: 'user', content: 'inventory'}]})))
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({ok: false, error: 'unavailable'})
+  })
+
+  it('accepts longer in-flight history after rollback but sends only the last two exchanges', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'tool-1', name: 'search_articles', input: {query: 'inventory'}}]))
+      .mockResolvedValueOnce(providerResponse([answer('Configure inventory settings in the dashboard.')]))
+    const messages = Array.from({length: 9}, (_, index) => ({role: index % 2 ? 'assistant' : 'user', content: `message ${index}`}))
+    const response = await action(request(JSON.stringify({messages})))
+    expect(response.status).toBe(200)
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).messages).toEqual(messages.slice(-5))
+  })
+
   it('uses the published article search tool and returns a grounded answer with source links', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(providerResponse([{type: 'tool_use', id: 'tool-1', name: 'search_articles', input: {query: 'inventory'}}]))

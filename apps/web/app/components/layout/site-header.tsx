@@ -7,7 +7,7 @@ import { LanguageSwitcher } from '../ui/language-switcher'
 
 type NavigationLink = {_key: string; label: string; destination: 'products' | 'getting-started' | 'best-practices'}
 
-function NavigationLinks({locale, links}: {readonly locale: Locale; readonly links?: NavigationLink[]}) {
+function NavigationLinks({locale, links, chatHub}: {readonly locale: Locale; readonly links?: NavigationLink[]; readonly chatHub?: boolean}) {
   const { t } = useTranslation('navigation')
   const { pathname, hash } = useLocation()
   const home = localePath(locale)
@@ -15,7 +15,7 @@ function NavigationLinks({locale, links}: {readonly locale: Locale; readonly lin
   const productsCurrent = pathname.startsWith(`${home}/products/`)
     ? true
     : productLocation
-  const items = links?.length ? links : [
+  const items = chatHub ? [{_key: 'products', label: t('products'), destination: 'products' as const}] : links?.length ? links : [
     {_key: 'products', label: t('products'), destination: 'products' as const},
     {_key: 'getting-started', label: t('gettingStarted'), destination: 'getting-started' as const},
     {_key: 'best-practices', label: t('bestPractices'), destination: 'best-practices' as const},
@@ -26,10 +26,10 @@ function NavigationLinks({locale, links}: {readonly locale: Locale; readonly lin
     if (item.destination === 'products') current = productsCurrent
     else if (pathname === localePath(locale, `collections/${item.destination}`)) current = 'page'
     return <Link key={item._key} to={to} aria-current={current}>{item.label}</Link>
-  })}</>
+  })}{chatHub && <a href="https://www.movingwalls.com/blog">{t('blog')}</a>}</>
 }
 
-export function SiteHeader({locale, title, navigationLinks}: {readonly locale: Locale; readonly title?: string; readonly navigationLinks?: NavigationLink[]}) {
+export function SiteHeader({locale, title, navigationLinks, chatHub}: {readonly locale: Locale; readonly title?: string; readonly navigationLinks?: NavigationLink[]; readonly chatHub?: boolean}) {
   const { t } = useTranslation()
   const { t: nav } = useTranslation('navigation')
   const { pathname, search, hash } = useLocation()
@@ -72,7 +72,7 @@ export function SiteHeader({locale, title, navigationLinks}: {readonly locale: L
         <img className="brand-logo" src="/mw-logo.svg" width={100} height={47} alt="" />
         <span className="brand-divider">{nav('helpCenter')}</span>
       </Link>
-      <nav className="main-nav" aria-label={nav('primary')}><NavigationLinks locale={locale} links={navigationLinks} /></nav>
+      <nav className="main-nav" aria-label={nav('primary')}><NavigationLinks locale={locale} links={navigationLinks} chatHub={chatHub} /></nav>
       <div className="header-actions"><LanguageSwitcher locale={locale} /></div>
       <details className="mobile-navigation" ref={menu}>
         <summary>
@@ -81,7 +81,7 @@ export function SiteHeader({locale, title, navigationLinks}: {readonly locale: L
           <X className="menu-close-icon" size={22} aria-hidden="true" />
         </summary>
         <nav className="mobile-nav" aria-label={nav('primary')}>
-          <NavigationLinks locale={locale} links={navigationLinks} />
+          <NavigationLinks locale={locale} links={navigationLinks} chatHub={chatHub} />
         </nav>
       </details>
     </div>

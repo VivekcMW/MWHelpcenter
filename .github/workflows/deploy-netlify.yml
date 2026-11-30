@@ -42,16 +42,16 @@ jobs:
         run: pnpm build
 
       - name: Deploy to Netlify
-        uses: nwtgck/actions-netlify@v3
-        with:
-          publish-dir: 'apps/web/build/client'
-          functions-dir: 'apps/web/.netlify/v1/functions'
-          production-branch: main
-          production-deploy: ${{ github.ref == 'refs/heads/main' }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          deploy-message: "Deploy from GitHub Actions: ${{ github.event.head_commit.message }}"
-          netlify-config-path: './netlify.toml'
+        shell: bash
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
-        timeout-minutes: 5
+        run: |
+          if [[ -z "$NETLIFY_AUTH_TOKEN" || -z "$NETLIFY_SITE_ID" ]]; then
+            echo "Netlify credentials not available; skipping deployment."
+          elif [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            npx --yes netlify-cli@27.20.1 deploy --site "$NETLIFY_SITE_ID" --filter @mw/web --context production --prod
+          else
+            npx --yes netlify-cli@27.20.1 deploy --site "$NETLIFY_SITE_ID" --filter @mw/web --context deploy-preview
+          fi
+        timeout-minutes: 15

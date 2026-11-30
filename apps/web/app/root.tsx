@@ -26,6 +26,7 @@ export async function loader({ params }: LoaderFunctionArgs) {
   return {
     locale,
     demo: env.CONTENT_MODE === 'demo',
+    chatHub: env.HELP_CHAT_HUB === 'true',
     siteUrl: env.SITE_URL,
     siteSettings: env.CONTENT_MODE === 'sanity' ? await getSiteSettings(locale) : null,
   }

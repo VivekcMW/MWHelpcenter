@@ -12,6 +12,8 @@ const schema = z.object({
   SANITY_READ_TOKEN: z.string().default(''),
   ANTHROPIC_API_KEY: z.string().default(''),
   HELP_CHAT_ENABLED: z.enum(['true', 'false']).default('false'),
+  HELP_CHAT_CONVERSATIONAL: z.enum(['true', 'false']).default('false'),
+  HELP_CHAT_HUB: z.enum(['true', 'false']).default('false'),
   HELP_CHAT_METRICS: z.enum(['true', 'false']).default('false'),
   HELP_CHAT_DATABASE_URL: z.string().default(''),
   HELP_CHAT_REQUESTS_PER_MINUTE: z.coerce.number().int().min(1).max(100000).default(1000),

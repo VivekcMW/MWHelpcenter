@@ -15,6 +15,47 @@ import SupportPage from '../app/routes/support'
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe.each(['en', 'ja'] as const)('help chat (%s)', (locale) => {
+  it('sends up to four previous exchanges after conversational mode is enabled', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ok: true, conversational: true, answer: 'Please continue.', sources: []}), {status: 200}),
+    )
+    const t = createI18n(locale).getFixedT(locale, 'feedback')
+    const user = userEvent.setup()
+    render(<I18nextProvider i18n={createI18n(locale)}><MemoryRouter><HelpChat locale={locale} /></MemoryRouter></I18nextProvider>)
+    await user.click(screen.getByRole('button', {name: t('chatOpen')}))
+    const input = screen.getByRole('textbox', {name: t('chatInput')})
+    for (let index = 0; index < 6; index++) {
+      await user.type(input, `question ${index}`)
+      await user.click(screen.getByRole('button', {name: t('chatSend')}))
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(index + 1))
+      await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false))
+    }
+    const messages = JSON.parse(String(fetchMock.mock.calls[5][1]?.body)).messages
+    expect(messages).toHaveLength(9)
+    expect(messages[0]).toEqual({role: 'user', content: 'question 1'})
+    expect(messages.at(-1)).toEqual({role: 'user', content: 'question 5'})
+  })
+
+  it('shows citations next to conversational answers and offers retry after a failure', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ok: true, conversational: true, answer: 'Open the dashboard.', sections: [{text: 'Open the dashboard.', sourceSlug: 'inventory-guide'}], sources: [{title: 'Inventory guide', slug: 'inventory-guide', summary: ''}]}), {status: 200}))
+      .mockRejectedValueOnce(new Error('offline'))
+    const t = createI18n(locale).getFixedT(locale, 'feedback')
+    const user = userEvent.setup()
+    render(<I18nextProvider i18n={createI18n(locale)}><MemoryRouter><HelpChat locale={locale} /></MemoryRouter></I18nextProvider>)
+    await user.click(screen.getByRole('button', {name: t('chatOpen')}))
+    const input = screen.getByRole('textbox', {name: t('chatInput')})
+    await user.type(input, 'inventory')
+    await user.click(screen.getByRole('button', {name: t('chatSend')}))
+    expect((await screen.findByRole('link', {name: 'Inventory guide'})).getAttribute('href')).toBe(`/${locale}/articles/inventory-guide`)
+    await user.type(input, 'follow-up')
+    await user.click(screen.getByRole('button', {name: t('chatSend')}))
+    await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', {name: t('chatRetry')}))
+    expect((input as HTMLInputElement).value).toBe('follow-up')
+    expect(document.activeElement).toBe(input)
+  })
+
   it('opens accessibly and returns localized published article links', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ok: true, answer: 'Open the inventory dashboard.', sources: [{title: 'Inventory guide', slug: 'inventory-guide', summary: 'Setup instructions'}]}), {status: 200}))
     const t = createI18n(locale).getFixedT(locale, 'feedback')
@@ -84,6 +125,17 @@ describe.each(['en', 'ja'] as const)('help chat (%s)', (locale) => {
 
   it('explains when the shared chat quota is exhausted', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ok: false, error: 'rate_limited'}), {status: 429}))
+    const t = createI18n(locale).getFixedT(locale, 'feedback')
+    const user = userEvent.setup()
+    render(<I18nextProvider i18n={createI18n(locale)}><MemoryRouter><HelpChat locale={locale} /></MemoryRouter></I18nextProvider>)
+    await user.click(screen.getByRole('button', {name: t('chatOpen')}))
+    await user.type(screen.getByRole('textbox', {name: t('chatInput')}), 'inventory')
+    await user.click(screen.getByRole('button', {name: t('chatSend')}))
+    expect((await screen.findByRole('alert')).textContent).toBe(t('chatRateLimited'))
+  })
+
+  it('explains a rate limit response from the edge even without JSON', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('Too many requests', {status: 429}))
     const t = createI18n(locale).getFixedT(locale, 'feedback')
     const user = userEvent.setup()
     render(<I18nextProvider i18n={createI18n(locale)}><MemoryRouter><HelpChat locale={locale} /></MemoryRouter></I18nextProvider>)

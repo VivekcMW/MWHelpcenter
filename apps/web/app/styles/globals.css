@@ -49,6 +49,23 @@ main { min-height: 65vh; }
 .hero .eyebrow { justify-content: center; }
 .hero h1 { font-size: var(--mw-text-display); letter-spacing: -1.8px; color: var(--mw-primary-950); margin-block-end: var(--mw-space-4); }
 .hero-description { color: var(--muted); font-size: var(--mw-text-base); margin-block-end: var(--mw-space-8); }
+html.js-enabled .chat-hub { display: flex; flex-direction: column; gap: var(--mw-space-3); max-width: 700px; margin: 0 auto; text-align: start; }
+.chat-hub-form { display: grid; gap: var(--mw-space-2); }
+.chat-hub-form label { font-weight: var(--mw-weight-semibold); font-size: var(--mw-text-sm); }
+.chat-hub-form select, .chat-hub-input { min-width: 0; border: 1px solid var(--mw-border-control); border-radius: var(--radius); background: var(--mw-surface); }
+.chat-hub-form select { min-height: var(--mw-control-height); padding: var(--mw-space-3); color: var(--ink); }
+.chat-hub-input { display: flex; padding: var(--mw-space-2); gap: var(--mw-space-2); }
+.chat-hub-input input { min-width: 0; flex: 1; border: 0; padding: var(--mw-space-3); background: transparent; color: var(--ink); font-size: 16px; }
+.chat-hub-input:focus-within { border-color: var(--mw-focus); }
+.chat-hub p { margin: 0; color: var(--muted); font-size: var(--mw-text-sm); }
+.chat-hub-prompts { display: flex; flex-wrap: wrap; gap: var(--mw-space-2); }
+.chat-hub-prompts button { border: 1px solid var(--mw-border-control); border-radius: var(--mw-radius-full); padding: var(--mw-space-2) var(--mw-space-4); background: var(--mw-surface); color: var(--ink); cursor: pointer; }
+.chat-hub-prompts button:disabled, .chat-hub-input button:disabled { cursor: not-allowed; opacity: .6; }
+.chat-hub-search-label { margin: var(--mw-space-8) 0 var(--mw-space-3); color: var(--muted); font-size: var(--mw-text-sm); }
+@media (max-width: 480px) {
+  .chat-hub-input { flex-direction: column; }
+  .chat-hub-input button { justify-content: center; }
+}
 .search-form { display: flex; align-items: center; gap: var(--mw-space-3); max-width: 700px; margin-inline: auto; padding: var(--mw-space-2); padding-inline-start: var(--mw-space-5); border: 1px solid var(--mw-border-control); border-radius: var(--radius); background: var(--mw-surface); box-shadow: var(--mw-shadow-sm); }
 .hero .search-form { box-shadow: var(--mw-shadow-float); }
 .search-form:focus-within { border-color: var(--mw-focus); }
