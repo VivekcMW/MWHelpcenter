@@ -36,7 +36,7 @@ Studio's CLI reads existing shell values first, then its app `.env`, then the ro
 
 For Netlify, set runtime variables in the Netlify UI, CLI, or API with a scope that includes **Functions**; values in `netlify.toml` are not available to Functions at runtime. Environment changes require a new deployment. See [Netlify's function environment documentation](https://docs.netlify.com/build/functions/environment-variables/).
 
-The GitHub deployment workflow uses the Netlify CLI to build and upload both server functions and edge functions. Do not replace it with a static/functions-only upload: the HelpChat per-IP limiter is an edge function. Deploy previews must have valid Functions-scoped values for flags, including `HELP_CHAT_ENABLED=false` when chat is not configured; a blank value is invalid. Inspect deployment logs and verify edge enforcement after deployment.
+The GitHub deployment workflow uses the Netlify CLI to build and upload both server functions and edge functions. Configure the `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID` GitHub Actions secrets; production deploys fail if either is missing, while previews without credentials are skipped. Do not replace this workflow with a static/functions-only upload: the HelpChat per-IP limiter is an edge function. Deploy previews must have valid Functions-scoped values for flags, including `HELP_CHAT_ENABLED=false` when chat is not configured; a blank value is invalid. Inspect deployment logs and verify edge enforcement after deployment.
 
 ### Web: `apps/web/.env`
 
